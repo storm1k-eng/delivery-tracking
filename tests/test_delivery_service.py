@@ -1,86 +1,199 @@
 import pytest
 
 from src.services.delivery_service import DeliveryService
-from src.storage.csv_storage import CSVStorage
 
 
-def setup_storage(monkeypatch):
-    applications = [
-        {
-            "id": "1",
-            "recipient_name": "Иван",
-            "address": "Улица Ленина, 10",
-            "deadline": "2026-11-10",
-            "status": "новая",
-            "courier_id": "",
-        }
+class MemoryStorage:
+    applications = []
+    couriers = []
+
+    @classmethod
+    def read_rows(cls, path, headers):
+        if path == "applications.csv":
+            return [item.copy() for item in cls.applications]
+        return [item.copy() for item in cls.couriers]
+
+    @classmethod
+    def write_rows(cls, path, rows, headers):
+        if path == "applications.csv":
+            cls.applications = [item.copy() for item in rows]
+
+
+@pytest.fixture
+def service(monkeypatch):
+    MemoryStorage.applications = []
+    MemoryStorage.couriers = [
+        {"id": "1", "name": "Иван", "status": "доступен"},
+        {"id": "2", "name": "Пётр", "status": "доступен"}
     ]
 
-    couriers = [
-        {"id": "10", "name": "Алексей"},
-        {"id": "20", "name": "Пётр"},
-    ]
+    monkeypatch.setattr(
+        "src.services.delivery_service.CSVStorage",
+        MemoryStorage
+    )
 
-    def read_rows(path, headers):
-        if "applications" in str(path):
-            return [row.copy() for row in applications]
-        return [row.copy() for row in couriers]
-
-    def write_rows(path, rows, headers):
-        applications.clear()
-        applications.extend(row.copy() for row in rows)
-
-    monkeypatch.setattr(CSVStorage, "read_rows", staticmethod(read_rows))
-    monkeypatch.setattr(CSVStorage, "write_rows", staticmethod(write_rows))
-
-    return applications
-
-
-def create_service():
     return DeliveryService("applications.csv", "couriers.csv")
 
 
-def test_assign_courier(monkeypatch):
-    setup_storage(monkeypatch)
-    service = create_service()
+def test_register_application(service):
+    application = service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
 
-    result = service.assign_courier("1", "10")
-
-    assert result["status"] == "назначена"
-    assert result["courier_id"] == "10"
+    assert application.id == "1"
+    assert MemoryStorage.applications[0]["status"] == "новая"
 
 
-def test_unknown_application(monkeypatch):
-    setup_storage(monkeypatch)
-    service = create_service()
+def test_invalid_date_does_not_save_application(service):
+    with pytest.raises(ValueError):
+        service.register_application(
+            "1",
+            "Алексей",
+            "Улица Ленина, 10",
+            "неверная дата"
+        )
+
+    assert MemoryStorage.applications == []
+
+
+def test_duplicate_application_is_rejected(service):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
 
     with pytest.raises(ValueError):
-        service.assign_courier("999", "10")
+        service.register_application(
+            "1",
+            "Пётр",
+            "Улица Мира, 5",
+            "2099-12-31"
+        )
+
+    assert len(MemoryStorage.applications) == 1
 
 
-def test_unknown_courier(monkeypatch):
-    setup_storage(monkeypatch)
-    service = create_service()
+def test_assign_courier(service):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
+
+    application = service.assign_courier("1", "1")
+
+    assert application["status"] == "назначена"
+    assert application["courier_id"] == "1"
+
+
+def test_busy_courier_cannot_be_assigned_again(service):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
+
+    service.register_application(
+        "2",
+        "Пётр",
+        "Улица Мира, 5",
+        "2099-12-31"
+    )
+
+    service.assign_courier("1", "1")
 
     with pytest.raises(ValueError):
-        service.assign_courier("1", "999")
+        service.assign_courier("2", "1")
+
+    assert MemoryStorage.applications[1]["status"] == "новая"
+    assert MemoryStorage.applications[1]["courier_id"] == ""
 
 
-def test_complete_delivery(monkeypatch):
-    applications = setup_storage(monkeypatch)
-    applications[0]["status"] = "назначена"
-    applications[0]["courier_id"] = "10"
+def test_completed_courier_becomes_available(service):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
 
-    service = create_service()
-    result = service.complete_delivery("1")
+    service.register_application(
+        "2",
+        "Пётр",
+        "Улица Мира, 5",
+        "2099-12-31"
+    )
 
-    assert result["status"] == "доставлена"
+    service.assign_courier("1", "1")
+    service.complete_delivery("1")
+
+    assert service.is_courier_available("1") is True
 
 
-def test_cancel_delivery(monkeypatch):
-    setup_storage(monkeypatch)
-    service = create_service()
+def test_cancelled_courier_becomes_available(service):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
 
-    result = service.cancel_delivery("1")
+    service.assign_courier("1", "1")
+    service.cancel_delivery("1")
 
-    assert result["status"] == "отменена"
+    assert service.is_courier_available("1") is True
+
+
+def test_courier_id_remains_in_history_after_completion(service):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
+
+    service.assign_courier("1", "1")
+    service.complete_delivery("1")
+
+    assert MemoryStorage.applications[0]["courier_id"] == "1"
+
+
+def test_courier_id_remains_in_history_after_cancellation(service):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
+
+    service.assign_courier("1", "1")
+    service.cancel_delivery("1")
+
+    assert MemoryStorage.applications[0]["courier_id"] == "1"
+
+
+@pytest.mark.parametrize("final_status", ["доставлена", "отменена"])
+def test_final_status_cannot_be_changed_again(service, final_status):
+    service.register_application(
+        "1",
+        "Алексей",
+        "Улица Ленина, 10",
+        "2099-12-31"
+    )
+
+    service.assign_courier("1", "1")
+
+    if final_status == "доставлена":
+        service.complete_delivery("1")
+    else:
+        service.cancel_delivery("1")
+
+    with pytest.raises(ValueError):
+        service.complete_delivery("1")

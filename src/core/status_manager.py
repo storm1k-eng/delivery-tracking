@@ -13,7 +13,7 @@ ALLOWED_TRANSITIONS = {
 def validate_status(status):
     if status not in STATUSES:
         raise ValueError(f"Недопустимый статус: {status}")
-
+    
     return True
 
 
