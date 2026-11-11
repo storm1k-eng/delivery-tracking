@@ -7,8 +7,6 @@ from src.core.status_manager import validate_status
 
 @dataclass
 class Application:
-    """Модель заявки на доставку."""
-
     id: str
     recipient_name: str
     address: str
@@ -32,10 +30,10 @@ class Application:
             raise ValueError("Адрес не может быть пустым")
 
         self.deadline = parse_date(self.deadline)
+
         validate_status(self.status)
 
     def to_dict(self):
-        """Преобразует заявку в словарь для CSV."""
         return {
             "id": self.id,
             "recipient_name": self.recipient_name,
@@ -47,7 +45,6 @@ class Application:
 
     @classmethod
     def from_dict(cls, data):
-        """Создаёт заявку из словаря CSV."""
         return cls(
             id=data["id"],
             recipient_name=data["recipient_name"],

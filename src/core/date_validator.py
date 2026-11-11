@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 
 def parse_date(value):
-    """Преобразует дату в объект date."""
+    """Преобразует дату или ISO-строку в объект date."""
     if isinstance(value, datetime):
         return value.date()
 
@@ -10,16 +10,14 @@ def parse_date(value):
         return value
 
     if not isinstance(value, str):
-        raise ValueError(
-            "Дата должна быть строкой или объектом date"
-        )
+        raise ValueError("Дата должна быть строкой или объектом date")
 
     try:
         return date.fromisoformat(value.strip())
-    except ValueError:
+    except ValueError as exc:
         raise ValueError(
-            "Неверный формат даты. Используйте ГГГГ-ММ-ДД"
-        )
+            "Неверная дата. Используйте формат ГГГГ-ММ-ДД"
+        ) from exc
 
 
 def validate_date(value):
@@ -29,12 +27,12 @@ def validate_date(value):
 
 
 def is_past_date(value, control_date=None):
-    """Проверяет, наступил ли срок раньше контрольной даты."""
+    """Проверяет, раньше ли срок контрольной даты."""
     deadline = parse_date(value)
-    control = (
-        parse_date(control_date)
-        if control_date is not None
-        else date.today()
-    )
+
+    if control_date is None:
+        control = date.today()
+    else:
+        control = parse_date(control_date)
 
     return deadline < control

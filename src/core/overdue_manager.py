@@ -6,12 +6,25 @@ from src.core.date_validator import parse_date
 ACTIVE_STATUSES = ("новая", "назначена")
 
 
+def _value(application, key):
+    if isinstance(application, dict):
+        return application.get(key)
+
+    return getattr(application, key)
+
+
 def is_overdue(application, control_date=None):
-    if application["status"] not in ACTIVE_STATUSES:
+    status = _value(application, "status")
+
+    if status not in ACTIVE_STATUSES:
         return False
 
-    deadline = parse_date(application["deadline"])
-    control = parse_date(control_date) if control_date else date.today()
+    deadline = parse_date(_value(application, "deadline"))
+
+    if control_date is None:
+        control = date.today()
+    else:
+        control = parse_date(control_date)
 
     return deadline < control
 
@@ -26,7 +39,7 @@ def get_overdue_applications(applications, control_date=None):
     return sorted(
         overdue,
         key=lambda application: (
-            parse_date(application["deadline"]),
-            str(application["id"])
+            parse_date(_value(application, "deadline")),
+            str(_value(application, "id"))
         )
     )

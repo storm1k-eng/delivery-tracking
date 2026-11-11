@@ -1,199 +1,237 @@
 import pytest
 
-from src.services.delivery_service import DeliveryService
+from src.models.application import Application
+from src.services.delivery_service import (
+    APPLICATION_HEADERS,
+    COURIER_HEADERS,
+    DeliveryService,
+)
+from src.storage.csv_storage import CSVStorage
 
 
-class MemoryStorage:
-    applications = []
-    couriers = []
+def make_service(tmp_path):
+    applications = tmp_path / "applications.csv"
+    couriers = tmp_path / "couriers.csv"
 
-    @classmethod
-    def read_rows(cls, path, headers):
-        if path == "applications.csv":
-            return [item.copy() for item in cls.applications]
-        return [item.copy() for item in cls.couriers]
-
-    @classmethod
-    def write_rows(cls, path, rows, headers):
-        if path == "applications.csv":
-            cls.applications = [item.copy() for item in rows]
-
-
-@pytest.fixture
-def service(monkeypatch):
-    MemoryStorage.applications = []
-    MemoryStorage.couriers = [
-        {"id": "1", "name": "Иван", "status": "доступен"},
-        {"id": "2", "name": "Пётр", "status": "доступен"}
-    ]
-
-    monkeypatch.setattr(
-        "src.services.delivery_service.CSVStorage",
-        MemoryStorage
+    CSVStorage.write_rows(
+        couriers,
+        [{"id": "C1", "name": "Курьер 1"}],
+        COURIER_HEADERS,
     )
 
-    return DeliveryService("applications.csv", "couriers.csv")
-
-
-def test_register_application(service):
-    application = service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
+    CSVStorage.write_rows(
+        applications,
+        [],
+        APPLICATION_HEADERS,
     )
 
-    assert application.id == "1"
-    assert MemoryStorage.applications[0]["status"] == "новая"
+    return DeliveryService(
+        applications,
+        couriers,
+    ), applications, couriers
 
 
-def test_invalid_date_does_not_save_application(service):
+def read_applications(path):
+    return CSVStorage.read_rows(
+        path,
+        APPLICATION_HEADERS,
+    )
+
+
+def test_register_application(tmp_path):
+    service, path, _ = make_service(tmp_path)
+
+    service.register_application(
+        Application("A1", "Иван", "Адрес", "2026-11-12")
+    )
+
+    saved = read_applications(path)[0]
+
+    assert saved["status"] == "новая"
+    assert saved["courier_id"] == ""
+
+
+@pytest.mark.parametrize(
+    "deadline",
+    ["2026-02-30", "не дата", ""],
+)
+def test_invalid_date_is_rejected(tmp_path, deadline):
+    service, path, _ = make_service(tmp_path)
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError):
+        Application("A1", "Иван", "Адрес", deadline)
+
+    assert path.read_bytes() == before
+    assert read_applications(path) == []
+
+
+def test_none_values_are_rejected():
+    with pytest.raises(ValueError):
+        Application(None, "Иван", "Адрес", "2026-11-12")
+
+    with pytest.raises(ValueError):
+        Application("A1", None, "Адрес", "2026-11-12")
+
+    with pytest.raises(ValueError):
+        Application("A1", "Иван", None, "2026-11-12")
+
+
+def test_registration_rejects_wrong_initial_state(tmp_path):
+    service, path, _ = make_service(tmp_path)
+
+    application = Application(
+        "A1",
+        "Иван",
+        "Адрес",
+        "2026-11-12",
+        status="назначена",
+    )
+
+    with pytest.raises(ValueError):
+        service.register_application(application)
+
+    assert read_applications(path) == []
+
+
+def test_duplicate_application_is_rejected(tmp_path):
+    service, path, _ = make_service(tmp_path)
+
+    service.register_application(
+        Application("A1", "Иван", "Адрес", "2026-11-12")
+    )
+
+    before = path.read_bytes()
+
     with pytest.raises(ValueError):
         service.register_application(
-            "1",
-            "Алексей",
-            "Улица Ленина, 10",
-            "неверная дата"
+            Application("A1", "Пётр", "Другой адрес", "2026-11-13")
         )
 
-    assert MemoryStorage.applications == []
+    assert path.read_bytes() == before
 
 
-def test_duplicate_application_is_rejected(service):
+def test_busy_courier_cannot_be_assigned(tmp_path):
+    service, path, _ = make_service(tmp_path)
+
     service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
+        Application("A1", "Иван", "Адрес 1", "2026-11-12")
     )
+    service.register_application(
+        Application("A2", "Пётр", "Адрес 2", "2026-11-13")
+    )
+
+    service.assign_courier("A1", "C1")
+    before = path.read_bytes()
 
     with pytest.raises(ValueError):
-        service.register_application(
-            "1",
-            "Пётр",
-            "Улица Мира, 5",
-            "2099-12-31"
-        )
+        service.assign_courier("A2", "C1")
 
-    assert len(MemoryStorage.applications) == 1
+    assert path.read_bytes() == before
 
 
-def test_assign_courier(service):
-    service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
-    )
-
-    application = service.assign_courier("1", "1")
-
-    assert application["status"] == "назначена"
-    assert application["courier_id"] == "1"
-
-
-def test_busy_courier_cannot_be_assigned_again(service):
-    service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
-    )
+def test_completion_releases_courier_and_keeps_history(tmp_path):
+    service, path, couriers = make_service(tmp_path)
 
     service.register_application(
-        "2",
-        "Пётр",
-        "Улица Мира, 5",
-        "2099-12-31"
+        Application("A1", "Иван", "Адрес 1", "2026-11-12")
+    )
+    service.register_application(
+        Application("A2", "Пётр", "Адрес 2", "2026-11-13")
     )
 
-    service.assign_courier("1", "1")
+    service.assign_courier("A1", "C1")
+    service.complete_delivery("A1")
+
+    restarted = DeliveryService(path, couriers)
+
+    assert restarted.is_courier_available("C1") is True
+    assert restarted.get_by_id("A1").courier_id == "C1"
+
+    restarted.assign_courier("A2", "C1")
+
+
+def test_cancel_releases_courier_and_keeps_history(tmp_path):
+    service, _, _ = make_service(tmp_path)
+
+    service.register_application(
+        Application("A1", "Иван", "Адрес", "2026-11-12")
+    )
+    service.assign_courier("A1", "C1")
+
+    cancelled = service.cancel_delivery("A1")
+
+    assert cancelled.status == "отменена"
+    assert cancelled.courier_id == "C1"
+    assert service.is_courier_available("C1") is True
+
+
+def test_final_status_cannot_be_changed_again(tmp_path):
+    service, path, _ = make_service(tmp_path)
+
+    service.register_application(
+        Application("A1", "Иван", "Адрес", "2026-11-12")
+    )
+    service.assign_courier("A1", "C1")
+    service.complete_delivery("A1")
+
+    before = path.read_bytes()
 
     with pytest.raises(ValueError):
-        service.assign_courier("2", "1")
+        service.cancel_delivery("A1")
 
-    assert MemoryStorage.applications[1]["status"] == "новая"
-    assert MemoryStorage.applications[1]["courier_id"] == ""
+    assert path.read_bytes() == before
 
 
-def test_completed_courier_becomes_available(service):
-    service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
-    )
+def test_overdue_only_for_active_statuses(tmp_path):
+    service, _, _ = make_service(tmp_path)
 
     service.register_application(
-        "2",
-        "Пётр",
-        "Улица Мира, 5",
-        "2099-12-31"
+        Application("A1", "Иван", "Адрес", "2026-11-10")
     )
-
-    service.assign_courier("1", "1")
-    service.complete_delivery("1")
-
-    assert service.is_courier_available("1") is True
-
-
-def test_cancelled_courier_becomes_available(service):
     service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
+        Application("A2", "Пётр", "Адрес", "2026-11-12")
     )
-
-    service.assign_courier("1", "1")
-    service.cancel_delivery("1")
-
-    assert service.is_courier_available("1") is True
-
-
-def test_courier_id_remains_in_history_after_completion(service):
     service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
+        Application("A3", "Сидор", "Адрес", "2026-11-09")
     )
 
-    service.assign_courier("1", "1")
-    service.complete_delivery("1")
+    service.assign_courier("A3", "C1")
+    service.cancel_delivery("A3")
 
-    assert MemoryStorage.applications[0]["courier_id"] == "1"
+    overdue = service.get_overdue("2026-11-11")
+
+    assert [app.id for app in overdue] == ["A1"]
 
 
-def test_courier_id_remains_in_history_after_cancellation(service):
+def test_application_round_trip():
+    application = Application(
+        "A1",
+        "Иван",
+        "Адрес",
+        "2026-11-12",
+        status="доставлена",
+        courier_id="C1",
+    )
+
+    restored = Application.from_dict(application.to_dict())
+
+    assert restored.status == "доставлена"
+    assert restored.courier_id == "C1"
+
+
+def test_overdue_after_restart(tmp_path):
+    service, path, couriers = make_service(tmp_path)
+
     service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
+        Application("A1", "Иван", "Адрес", "2026-11-10")
     )
-
-    service.assign_courier("1", "1")
-    service.cancel_delivery("1")
-
-    assert MemoryStorage.applications[0]["courier_id"] == "1"
-
-
-@pytest.mark.parametrize("final_status", ["доставлена", "отменена"])
-def test_final_status_cannot_be_changed_again(service, final_status):
     service.register_application(
-        "1",
-        "Алексей",
-        "Улица Ленина, 10",
-        "2099-12-31"
+        Application("A2", "Пётр", "Адрес", "2026-11-12")
     )
 
-    service.assign_courier("1", "1")
+    restarted = DeliveryService(path, couriers)
 
-    if final_status == "доставлена":
-        service.complete_delivery("1")
-    else:
-        service.cancel_delivery("1")
+    overdue = restarted.get_overdue("2026-11-11")
 
-    with pytest.raises(ValueError):
-        service.complete_delivery("1")
+    assert [app.id for app in overdue] == ["A1"]

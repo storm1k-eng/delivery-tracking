@@ -1,7 +1,12 @@
+from pathlib import Path
+
+from src.core.overdue_manager import get_overdue_applications
+from src.core.status_manager import (
+    change_status,
+    validate_new_application,
+)
 from src.models.application import Application
 from src.storage.csv_storage import CSVStorage
-from src.core.status_manager import change_status
-from src.core.overdue_manager import get_overdue_applications
 
 
 APPLICATION_HEADERS = [
@@ -10,164 +15,206 @@ APPLICATION_HEADERS = [
     "address",
     "deadline",
     "status",
-    "courier_id"
+    "courier_id",
 ]
 
-COURIER_HEADERS = ["id", "name", "status"]
+COURIER_HEADERS = ["id", "name"]
 
 
 class DeliveryService:
-    def __init__(self, applications_path, couriers_path):
-        self.applications_path = applications_path
-        self.couriers_path = couriers_path
+    def __init__(
+        self,
+        applications_path,
+        couriers_path,
+        storage=CSVStorage,
+    ):
+        self.applications_path = Path(applications_path)
+        self.couriers_path = Path(couriers_path)
+        self.storage = storage
 
-    def _load_applications(self):
-        return CSVStorage.read_rows(
+    def _read_application_rows(self):
+        return self.storage.read_rows(
             self.applications_path,
-            APPLICATION_HEADERS
+            APPLICATION_HEADERS,
         )
 
-    def _load_couriers(self):
-        return CSVStorage.read_rows(
+    def _write_application_rows(self, rows):
+        self.storage.write_rows(
+            self.applications_path,
+            rows,
+            APPLICATION_HEADERS,
+        )
+
+    def _read_courier_rows(self):
+        return self.storage.read_rows(
             self.couriers_path,
-            COURIER_HEADERS
+            COURIER_HEADERS,
         )
 
-    def _save_applications(self, applications):
-        CSVStorage.write_rows(
-            self.applications_path,
-            applications,
-            APPLICATION_HEADERS
-        )
+    @staticmethod
+    def _to_application(row):
+        if isinstance(row, Application):
+            return row
+
+        return Application.from_dict(row)
 
     def get_all(self):
-        return self._load_applications()
+        return [
+            self._to_application(row)
+            for row in self._read_application_rows()
+        ]
 
     def get_by_id(self, application_id):
-        for application in self._load_applications():
-            if application["id"] == str(application_id):
+        wanted = str(application_id or "").strip()
+
+        for application in self.get_all():
+            if application.id == wanted:
                 return application
 
-        raise ValueError("Заявка не найдена")
+        return None
 
-    def register_application(
-        self,
-        application_id,
-        recipient_name,
-        address,
-        deadline
-    ):
-        applications = self._load_applications()
+    def register_application(self, application):
+        if isinstance(application, dict):
+            application = Application.from_dict(application)
+
+        if not isinstance(application, Application):
+            raise TypeError(
+                "Ожидается объект Application или словарь"
+            )
+
+        validate_new_application(application)
+
+        rows = self._read_application_rows()
 
         if any(
-            item["id"] == str(application_id)
-            for item in applications
+            str(row.get("id") or "").strip() == application.id
+            for row in rows
         ):
-            raise ValueError("Заявка с таким номером уже существует")
+            raise ValueError(
+                f"Заявка с номером {application.id} уже существует"
+            )
 
-        application = Application(
-            id=application_id,
-            recipient_name=recipient_name,
-            address=address,
-            deadline=deadline
-        )
-
-        applications.append(application.to_dict())
-        self._save_applications(applications)
+        rows.append(application.to_dict())
+        self._write_application_rows(rows)
 
         return application
 
     def is_courier_available(self, courier_id):
-        couriers = self._load_couriers()
-        applications = self._load_applications()
+        courier_id = str(courier_id or "").strip()
 
-        courier = next(
-            (
-                item for item in couriers
-                if item["id"] == str(courier_id)
-            ),
-            None
-        )
+        couriers = self._read_courier_rows()
 
-        if courier is None:
+        if not any(
+            str(row.get("id") or "").strip() == courier_id
+            for row in couriers
+        ):
             return False
 
-        if courier.get("status", "доступен") != "доступен":
-            return False
+        applications = self._read_application_rows()
 
         return not any(
-            item["courier_id"] == str(courier_id)
-            and item["status"] == "назначена"
-            for item in applications
+            str(row.get("courier_id") or "").strip() == courier_id
+            and row.get("status") == "назначена"
+            for row in applications
         )
 
     def assign_courier(self, application_id, courier_id):
-        applications = self._load_applications()
+        application_id = str(application_id or "").strip()
+        courier_id = str(courier_id or "").strip()
 
-        application = next(
+        if not application_id or not courier_id:
+            raise ValueError(
+                "Необходимо указать заявку и курьера"
+            )
+
+        rows = self._read_application_rows()
+        couriers = self._read_courier_rows()
+
+        target = next(
             (
-                item for item in applications
-                if item["id"] == str(application_id)
+                row for row in rows
+                if str(row.get("id") or "").strip()
+                == application_id
             ),
-            None
+            None,
         )
 
-        if application is None:
-            raise ValueError("Заявка не найдена")
+        if target is None:
+            raise ValueError(
+                f"Заявка {application_id} не найдена"
+            )
 
-        if application["status"] != "новая":
-            raise ValueError("Нельзя назначить курьера этой заявке")
+        if target.get("status") != "новая":
+            raise ValueError(
+                "Назначить курьера можно только на новую заявку"
+            )
 
-        if not self.is_courier_available(courier_id):
-            raise ValueError("Курьер недоступен")
+        if not any(
+            str(row.get("id") or "").strip() == courier_id
+            for row in couriers
+        ):
+            raise ValueError(
+                f"Курьер {courier_id} не найден"
+            )
 
-        application["courier_id"] = str(courier_id)
-        change_status(application, "назначена")
+        if any(
+            str(row.get("courier_id") or "").strip() == courier_id
+            and row.get("status") == "назначена"
+            for row in rows
+        ):
+            raise ValueError(
+                f"Курьер {courier_id} уже занят"
+            )
 
-        self._save_applications(applications)
+        target["courier_id"] = courier_id
+        change_status(target, "назначена")
 
-        return application
+        self._write_application_rows(rows)
+
+        return Application.from_dict(target)
 
     def complete_delivery(self, application_id):
-        applications = self._load_applications()
-
-        application = next(
-            (
-                item for item in applications
-                if item["id"] == str(application_id)
-            ),
-            None
+        return self._change_application_status(
+            application_id,
+            "доставлена",
         )
-
-        if application is None:
-            raise ValueError("Заявка не найдена")
-
-        change_status(application, "доставлена")
-        self._save_applications(applications)
-
-        return application
 
     def cancel_delivery(self, application_id):
-        applications = self._load_applications()
-
-        application = next(
-            (
-                item for item in applications
-                if item["id"] == str(application_id)
-            ),
-            None
+        return self._change_application_status(
+            application_id,
+            "отменена",
         )
 
-        if application is None:
-            raise ValueError("Заявка не найдена")
+    def _change_application_status(
+        self,
+        application_id,
+        new_status,
+    ):
+        application_id = str(application_id or "").strip()
+        rows = self._read_application_rows()
 
-        change_status(application, "отменена")
-        self._save_applications(applications)
+        target = next(
+            (
+                row for row in rows
+                if str(row.get("id") or "").strip()
+                == application_id
+            ),
+            None,
+        )
 
-        return application
+        if target is None:
+            raise ValueError(
+                f"Заявка {application_id} не найдена"
+            )
 
-    def get_overdue(self, control_date=None):
+        change_status(target, new_status)
+
+        self._write_application_rows(rows)
+
+        return Application.from_dict(target)
+
+    def get_overdue(self, control_date):
         return get_overdue_applications(
-            self._load_applications(),
-            control_date
+            self.get_all(),
+            control_date,
         )
