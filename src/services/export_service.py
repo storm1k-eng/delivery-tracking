@@ -1,117 +1,154 @@
-from datetime import date, datetime
+import os
+import tempfile
+from datetime import date
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.styles import Font, Alignment
+
+from src.core.date_validator import parse_date
+
+
+STATUSES = [
+    "новая",
+    "назначена",
+    "доставлена",
+    "отменена",
+]
+
+DATA_HEADERS = [
+    "id",
+    "recipient_name",
+    "address",
+    "deadline",
+    "status",
+    "courier_id",
+    "overdue",
+]
 
 
 class ExportService:
-    STATUSES = [
-        "новая",
-        "назначена",
-        "доставлена",
-        "отменена"
-    ]
-
-    HEADERS = [
-        "Номер заявки",
-        "Имя получателя",
-        "Адрес",
-        "Крайняя дата доставки",
-        "Статус",
-        "Номер курьера"
-    ]
-
     @staticmethod
-    def _get(application, field):
+    def _get_value(application, field):
         if isinstance(application, dict):
             return application.get(field)
 
-        return getattr(application, field)
+        return getattr(application, field, None)
 
-    @staticmethod
-    def _parse_date(value):
-        if isinstance(value, datetime):
-            return value.date()
+    @classmethod
+    def _is_overdue(cls, application, control_date):
+        status = cls._get_value(application, "status")
 
-        if isinstance(value, date):
-            return value
+        if status not in ("новая", "назначена"):
+            return False
 
-        return date.fromisoformat(str(value))
+        deadline = parse_date(
+            cls._get_value(application, "deadline")
+        )
 
-    def export(self, applications, file_path, control_date,
-               overwrite=False):
-        path = Path(file_path)
+        return deadline < control_date
 
-        if path.exists() and not overwrite:
+    @classmethod
+    def export_to_xlsx(
+        cls,
+        applications,
+        output_path,
+        control_date,
+        overwrite=False,
+    ):
+        output_path = Path(output_path)
+        control_date = parse_date(control_date)
+
+        if output_path.exists() and not overwrite:
             raise FileExistsError(
                 "Файл уже существует. Подтвердите перезапись."
             )
 
-        control_date = self._parse_date(control_date)
         applications = list(applications)
 
         workbook = Workbook()
 
-        # Лист с данными
         data_sheet = workbook.active
         data_sheet.title = "Данные"
 
-        data_sheet.append(self.HEADERS)
+        data_sheet.append(DATA_HEADERS)
 
-        for cell in data_sheet[1]:
-            cell.font = Font(bold=True)
-            cell.alignment = Alignment(horizontal="center")
-
-        for application in applications:
-            deadline = self._get(application, "deadline")
-
-            if isinstance(deadline, (date, datetime)):
-                deadline = deadline.isoformat()
-
-            data_sheet.append([
-                self._get(application, "id"),
-                self._get(application, "recipient_name"),
-                self._get(application, "address"),
-                deadline,
-                self._get(application, "status"),
-                self._get(application, "courier_id")
-            ])
-
-        # Лист с итогами
-        summary_sheet = workbook.create_sheet("Итоги")
-        summary_sheet.append(["Показатель", "Количество"])
-
-        for cell in summary_sheet[1]:
-            cell.font = Font(bold=True)
-
-        for status in self.STATUSES:
-            count = sum(
-                1
-                for application in applications
-                if self._get(application, "status") == status
-            )
-
-            summary_sheet.append([status, count])
-
+        counts = {status: 0 for status in STATUSES}
         overdue_count = 0
 
         for application in applications:
-            status = self._get(application, "status")
-            deadline = self._get(application, "deadline")
+            status = cls._get_value(application, "status")
 
-            if (
-                status in ("новая", "назначена")
-                and self._parse_date(deadline) < control_date
-            ):
+            if status not in counts:
+                raise ValueError(
+                    f"Неизвестный статус заявки: {status}"
+                )
+
+            is_overdue = cls._is_overdue(
+                application,
+                control_date,
+            )
+
+            counts[status] += 1
+
+            if is_overdue:
                 overdue_count += 1
+
+            data_sheet.append([
+                cls._get_value(application, "id"),
+                cls._get_value(application, "recipient_name"),
+                cls._get_value(application, "address"),
+                parse_date(
+                    cls._get_value(application, "deadline")
+                ).isoformat(),
+                status,
+                cls._get_value(application, "courier_id") or "",
+                "Да" if is_overdue else "Нет",
+            ])
+
+        summary_sheet = workbook.create_sheet("Итоги")
+
+        summary_sheet.append(["Показатель", "Количество"])
+
+        for status in STATUSES:
+            summary_sheet.append([
+                status,
+                counts[status],
+            ])
 
         summary_sheet.append([
             "Просроченные заявки",
-            overdue_count
+            overdue_count,
         ])
 
-        path.parent.mkdir(parents=True, exist_ok=True)
-        workbook.save(path)
+        summary_sheet.append([
+            "Всего заявок",
+            len(applications),
+        ])
 
-        return path
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        temp_path = None
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                suffix=".xlsx",
+                prefix=f"{output_path.stem}_",
+                dir=output_path.parent,
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+
+            workbook.save(temp_path)
+            workbook.close()
+
+            os.replace(temp_path, output_path)
+
+        except Exception:
+            workbook.close()
+
+            if temp_path is not None and temp_path.exists():
+                temp_path.unlink()
+
+            raise
+
+        return output_path

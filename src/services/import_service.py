@@ -1,155 +1,130 @@
 import csv
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from src.models.application import Application
+from src.storage.csv_storage import CSVStorage
+
+
+IMPORT_HEADERS = [
+    "id",
+    "recipient_name",
+    "address",
+    "deadline",
+]
+
+APPLICATION_HEADERS = [
+    "id",
+    "recipient_name",
+    "address",
+    "deadline",
+    "status",
+    "courier_id",
+]
 
 
 @dataclass
 class ImportResult:
     success: bool
-    applications: list
-    errors: list
-
-    @property
-    def imported_count(self):
-        return len(self.applications)
+    imported_count: int = 0
+    errors: list = field(default_factory=list)
 
 
 class ImportService:
-    HEADERS = [
-        "id",
-        "recipient_name",
-        "address",
-        "deadline"
-    ]
+    def __init__(self, applications_path, storage=None):
+        self.applications_path = Path(applications_path)
+        self.storage = storage or CSVStorage()
 
-    def __init__(self, application_factory=None):
-        self.application_factory = application_factory
-
-    def _create_application(self, row):
-        if self.application_factory is None:
-            from src.models.application import Application
-            factory = Application
-        else:
-            factory = self.application_factory
-
-        return factory(
-            id=row["id"],
-            recipient_name=row["recipient_name"],
-            address=row["address"],
-            deadline=date.fromisoformat(row["deadline"]),
-            status="новая",
-            courier_id=None
-        )
-
-    @staticmethod
-    def _get_value(application, field):
-        if isinstance(application, dict):
-            return application.get(field)
-
-        return getattr(application, field)
-
-    def import_file(self, file_path, existing_applications=None):
-        path = Path(file_path)
-        existing_applications = existing_applications or []
-
-        if not path.exists():
-            return ImportResult(
-                False, [], ["Файл не найден"]
-            )
-
-        imported = []
-        errors = []
-        seen_ids = {
-            str(self._get_value(app, "id"))
-            for app in existing_applications
-        }
+    def import_file(self, file_path):
+        file_path = Path(file_path)
 
         try:
-            with path.open(
+            existing_rows = self.storage.read_rows(
+                self.applications_path,
+                APPLICATION_HEADERS,
+            )
+
+            existing_ids = {
+                row.get("id")
+                for row in existing_rows
+            }
+
+            imported_ids = set()
+            new_applications = []
+            errors = []
+
+            with file_path.open(
                 "r",
                 encoding="utf-8-sig",
-                newline=""
+                newline="",
             ) as file:
                 reader = csv.DictReader(file)
 
-                if reader.fieldnames != self.HEADERS:
+                if reader.fieldnames != IMPORT_HEADERS:
                     return ImportResult(
-                        False,
-                        [],
-                        ["Строка 1: неверные заголовки CSV"]
+                        success=False,
+                        errors=["Неверные заголовки CSV-файла"],
                     )
 
                 for line_number, row in enumerate(reader, start=2):
-                    application_id = (row.get("id") or "").strip()
-                    name = (row.get("recipient_name") or "").strip()
-                    address = (row.get("address") or "").strip()
-                    deadline = (row.get("deadline") or "").strip()
-
-                    if not application_id:
-                        errors.append(
-                            f"Строка {line_number}: пустой номер заявки"
-                        )
-                        continue
-
-                    if application_id in seen_ids:
-                        errors.append(
-                            f"Строка {line_number}: повторяющийся номер заявки"
-                        )
-                        continue
-
-                    if not name:
-                        errors.append(
-                            f"Строка {line_number}: не указано имя получателя"
-                        )
-                        continue
-
-                    if not address:
-                        errors.append(
-                            f"Строка {line_number}: не указан адрес"
-                        )
-                        continue
-
                     try:
-                        date.fromisoformat(deadline)
-                    except ValueError:
-                        errors.append(
-                            f"Строка {line_number}: некорректная дата"
-                        )
-                        continue
+                        if None in row:
+                            raise ValueError(
+                                "Количество столбцов не соответствует заголовкам"
+                            )
 
-                    try:
-                        application = self._create_application({
-                            "id": application_id,
-                            "recipient_name": name,
-                            "address": address,
-                            "deadline": deadline
-                        })
-                    except (TypeError, ValueError) as error:
+                        application = Application(
+                            id=row.get("id"),
+                            recipient_name=row.get("recipient_name"),
+                            address=row.get("address"),
+                            deadline=row.get("deadline"),
+                        )
+
+                        if application.id in existing_ids:
+                            raise ValueError(
+                                "Заявка с таким ID уже существует в базе"
+                            )
+
+                        if application.id in imported_ids:
+                            raise ValueError(
+                                "Повторяющийся ID внутри импортируемого файла"
+                            )
+
+                        imported_ids.add(application.id)
+                        new_applications.append(application)
+
+                    except (ValueError, TypeError, KeyError) as error:
                         errors.append(
                             f"Строка {line_number}: {error}"
                         )
-                        continue
 
-                    imported.append(application)
-                    seen_ids.add(application_id)
+            if errors:
+                return ImportResult(
+                    success=False,
+                    imported_count=0,
+                    errors=errors,
+                )
 
-        except (OSError, csv.Error, UnicodeError) as error:
-            return ImportResult(
-                False,
-                [],
-                [f"Ошибка чтения файла: {error}"]
+            new_rows = [
+                application.to_dict()
+                for application in new_applications
+            ]
+
+            self.storage.write_rows(
+                self.applications_path,
+                existing_rows + new_rows,
+                APPLICATION_HEADERS,
             )
 
-        if errors:
+            return ImportResult(
+                success=True,
+                imported_count=len(new_rows),
+                errors=[],
+            )
+
+        except (OSError, csv.Error, ValueError) as error:
             return ImportResult(
                 success=False,
-                applications=[],
-                errors=errors
+                imported_count=0,
+                errors=[str(error)],
             )
-
-        return ImportResult(
-            success=True,
-            applications=imported,
-            errors=[]
-        )

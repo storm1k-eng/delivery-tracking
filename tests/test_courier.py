@@ -5,10 +5,15 @@ from src.services.courier_service import CourierService
 
 
 def test_create_courier():
-    courier = Courier("1", "Иван")
+    courier = Courier("1", "Иван Иванов")
 
     assert courier.id == "1"
-    assert courier.name == "Иван"
+    assert courier.name == "Иван Иванов"
+
+
+def test_empty_courier_id():
+    with pytest.raises(ValueError):
+        Courier("", "Иван Иванов")
 
 
 def test_empty_courier_name():
@@ -16,34 +21,93 @@ def test_empty_courier_name():
         Courier("1", "")
 
 
-def test_duplicate_courier(tmp_path):
-    file_path = tmp_path / "couriers.csv"
-    service = CourierService(file_path)
+def test_register_first_courier(tmp_path):
+    service = CourierService(
+        tmp_path / "couriers.csv",
+        tmp_path / "applications.csv"
+    )
 
-    service.register(Courier("1", "Иван"))
+    courier = service.register_courier("1", "Иван Иванов")
+
+    assert courier.id == "1"
+    assert len(service.get_all()) == 1
+
+
+def test_duplicate_courier_rejected(tmp_path):
+    service = CourierService(
+        tmp_path / "couriers.csv",
+        tmp_path / "applications.csv"
+    )
+
+    service.register_courier("1", "Иван Иванов")
 
     with pytest.raises(ValueError):
-        service.register(Courier("1", "Пётр"))
+        service.register_courier("1", "Пётр Петров")
+
+    assert len(service.get_all()) == 1
 
 
-def test_register_courier(tmp_path):
-    file_path = tmp_path / "couriers.csv"
-    service = CourierService(file_path)
-
-    service.register(Courier("1", "Иван"))
-
-    couriers = service.get_all()
-
-    assert len(couriers) == 1
-    assert couriers[0].name == "Иван"
-
-
-def test_courier_is_available():
-    class Application:
-        courier_id = "1"
-        status = "назначена"
-
-    assert not CourierService.is_available(
-        "1",
-        [Application()]
+def test_busy_courier_is_unavailable(tmp_path):
+    service = CourierService(
+        tmp_path / "couriers.csv",
+        tmp_path / "applications.csv"
     )
+
+    service.register_courier("1", "Иван Иванов")
+
+    from src.storage.csv_storage import CSVStorage
+
+    CSVStorage.write_rows(
+        tmp_path / "applications.csv",
+        [{
+            "id": "10",
+            "recipient_name": "Алексей",
+            "address": "Улица Ленина, 10",
+            "deadline": "2099-12-31",
+            "status": "назначена",
+            "courier_id": "1"
+        }],
+        [
+            "id",
+            "recipient_name",
+            "address",
+            "deadline",
+            "status",
+            "courier_id"
+        ]
+    )
+
+    assert service.is_available("1") is False
+
+
+def test_completed_courier_is_available_again(tmp_path):
+    service = CourierService(
+        tmp_path / "couriers.csv",
+        tmp_path / "applications.csv"
+    )
+
+    service.register_courier("1", "Иван Иванов")
+
+    from src.storage.csv_storage import CSVStorage
+
+    CSVStorage.write_rows(
+        tmp_path / "applications.csv",
+        [{
+            "id": "10",
+            "recipient_name": "Алексей",
+            "address": "Улица Ленина, 10",
+            "deadline": "2099-12-31",
+            "status": "доставлена",
+            "courier_id": "1"
+        }],
+        [
+            "id",
+            "recipient_name",
+            "address",
+            "deadline",
+            "status",
+            "courier_id"
+        ]
+    )
+
+    assert service.is_available("1") is True

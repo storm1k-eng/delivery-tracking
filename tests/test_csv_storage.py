@@ -3,40 +3,71 @@ import pytest
 from src.storage.csv_storage import CSVStorage
 
 
-def test_write_and_read(tmp_path):
-    file_path = tmp_path / "test.csv"
+HEADERS = ["id", "name"]
+
+
+def test_read_missing_file_returns_empty_list(tmp_path):
+    path = tmp_path / "couriers.csv"
+
+    result = CSVStorage.read_rows(path, HEADERS)
+
+    assert result == []
+
+
+def test_write_and_read_rows(tmp_path):
+    path = tmp_path / "couriers.csv"
 
     rows = [
-        {"id": "1", "name": "Иван"}
+        {"id": "1", "name": "Иван"},
+        {"id": "2", "name": "Пётр"},
     ]
 
-    headers = ["id", "name"]
+    CSVStorage.write_rows(path, rows, HEADERS)
 
-    CSVStorage.write_rows(file_path, rows, headers)
-
-    result = CSVStorage.read_rows(file_path, headers)
+    result = CSVStorage.read_rows(path, HEADERS)
 
     assert result == rows
 
 
-def test_file_not_found(tmp_path):
-    file_path = tmp_path / "missing.csv"
-
-    with pytest.raises(FileNotFoundError):
-        CSVStorage.read_rows(file_path)
-
-
-def test_wrong_headers(tmp_path):
-    file_path = tmp_path / "test.csv"
+def test_append_rows(tmp_path):
+    path = tmp_path / "couriers.csv"
 
     CSVStorage.write_rows(
-        file_path,
+        path,
         [{"id": "1", "name": "Иван"}],
-        ["id", "name"]
+        HEADERS,
     )
 
+    CSVStorage.append_rows(
+        path,
+        [{"id": "2", "name": "Пётр"}],
+        HEADERS,
+    )
+
+    result = CSVStorage.read_rows(path, HEADERS)
+
+    assert len(result) == 2
+    assert result[1]["id"] == "2"
+
+
+def test_read_rejects_wrong_headers(tmp_path):
+    path = tmp_path / "couriers.csv"
+    path.write_text("id,full_name\n1,Иван\n", encoding="utf-8")
+
     with pytest.raises(ValueError):
-        CSVStorage.read_rows(
-            file_path,
-            ["id", "recipient_name"]
-        )
+        CSVStorage.read_rows(path, HEADERS)
+
+
+def test_write_rejects_extra_fields(tmp_path):
+    path = tmp_path / "couriers.csv"
+
+    rows = [
+        {
+            "id": "1",
+            "name": "Иван",
+            "phone": "123",
+        }
+    ]
+
+    with pytest.raises(ValueError):
+        CSVStorage.write_rows(path, rows, HEADERS)

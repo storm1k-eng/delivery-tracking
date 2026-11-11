@@ -1,77 +1,92 @@
+from pathlib import Path
+
 from src.models.courier import Courier
 from src.storage.csv_storage import CSVStorage
 
 
-class CourierService:
-    HEADERS = ["id", "name"]
+COURIER_HEADERS = ["id", "name"]
 
-    def __init__(self, file_path):
-        self.file_path = file_path
+APPLICATION_HEADERS = [
+    "id",
+    "recipient_name",
+    "address",
+    "deadline",
+    "status",
+    "courier_id",
+]
+
+
+class CourierService:
+    def __init__(
+        self,
+        couriers_path,
+        applications_path,
+        storage=None,
+    ):
+        self.couriers_path = Path(couriers_path)
+        self.applications_path = Path(applications_path)
+        self.storage = storage or CSVStorage()
 
     def get_all(self):
-        rows = CSVStorage.read_rows(
-            self.file_path,
-            self.HEADERS
+        rows = self.storage.read_rows(
+            self.couriers_path,
+            COURIER_HEADERS,
         )
-
-        return [
-            Courier(
-                id=row["id"],
-                name=row["name"]
-            )
-            for row in rows
-        ]
-
-    def register(self, courier):
-        if not isinstance(courier, Courier):
-            raise TypeError("Ожидается объект Courier")
-
-        couriers = self.get_all()
-
-        if any(item.id == courier.id for item in couriers):
-            raise ValueError("Курьер с таким ID уже существует")
-
-        rows = [
-            {"id": item.id, "name": item.name}
-            for item in couriers
-        ]
-
-        rows.append({
-            "id": courier.id,
-            "name": courier.name
-        })
-
-        CSVStorage.write_rows(
-            self.file_path,
-            rows,
-            self.HEADERS
-        )
+        return [Courier.from_dict(row) for row in rows]
 
     def get_by_id(self, courier_id):
+        courier_id = str(courier_id).strip()
+
         for courier in self.get_all():
-            if courier.id == str(courier_id):
+            if courier.id == courier_id:
                 return courier
 
         return None
 
-    @staticmethod
-    def is_available(courier_id, applications):
+    def register_courier(self, courier):
+        if isinstance(courier, dict):
+            courier = Courier.from_dict(courier)
+
+        if not isinstance(courier, Courier):
+            raise TypeError("Ожидается объект Courier или словарь")
+
+        rows = self.storage.read_rows(
+            self.couriers_path,
+            COURIER_HEADERS,
+        )
+
+        if any(row.get("id") == courier.id for row in rows):
+            raise ValueError("Курьер с таким ID уже существует")
+
+        rows.append(courier.to_dict())
+
+        self.storage.write_rows(
+            self.couriers_path,
+            rows,
+            COURIER_HEADERS,
+        )
+
+        return courier
+
+    def is_available(self, courier_id):
+        courier_id = str(courier_id or "").strip()
+
+        if not courier_id:
+            return False
+
+        if self.get_by_id(courier_id) is None:
+            return False
+
+        applications = self.storage.read_rows(
+            self.applications_path,
+            APPLICATION_HEADERS,
+        )
+
         for application in applications:
             if (
-                str(application.courier_id) == str(courier_id)
-                and application.status == "назначена"
+                application.get("courier_id") == courier_id
+                and application.get("status") == "назначена"
             ):
                 return False
 
         return True
-
-    @staticmethod
-    def get_available_couriers(couriers, applications):
-        return [
-            courier
-            for courier in couriers
-            if CourierService.is_available(
-                courier.id,
-                applications
-            )
-        ]
