@@ -45,7 +45,7 @@ class ImportService:
             )
 
             existing_ids = {
-                row.get("id")
+                str(row.get("id") or "").strip()
                 for row in existing_rows
             }
 

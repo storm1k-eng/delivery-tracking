@@ -1,11 +1,11 @@
 import os
 import tempfile
-from datetime import date
 from pathlib import Path
 
 from openpyxl import Workbook
 
 from src.core.date_validator import parse_date
+from src.core.overdue_manager import is_overdue
 
 
 STATUSES = [
@@ -35,19 +35,6 @@ class ExportService:
         return getattr(application, field, None)
 
     @classmethod
-    def _is_overdue(cls, application, control_date):
-        status = cls._get_value(application, "status")
-
-        if status not in ("новая", "назначена"):
-            return False
-
-        deadline = parse_date(
-            cls._get_value(application, "deadline")
-        )
-
-        return deadline < control_date
-
-    @classmethod
     def export_to_xlsx(
         cls,
         applications,
@@ -69,7 +56,6 @@ class ExportService:
 
         data_sheet = workbook.active
         data_sheet.title = "Данные"
-
         data_sheet.append(DATA_HEADERS)
 
         counts = {status: 0 for status in STATUSES}
@@ -83,14 +69,11 @@ class ExportService:
                     f"Неизвестный статус заявки: {status}"
                 )
 
-            is_overdue = cls._is_overdue(
-                application,
-                control_date,
-            )
+            overdue = is_overdue(application, control_date)
 
             counts[status] += 1
 
-            if is_overdue:
+            if overdue:
                 overdue_count += 1
 
             data_sheet.append([
@@ -102,11 +85,10 @@ class ExportService:
                 ).isoformat(),
                 status,
                 cls._get_value(application, "courier_id") or "",
-                "Да" if is_overdue else "Нет",
+                "Да" if overdue else "Нет",
             ])
 
         summary_sheet = workbook.create_sheet("Итоги")
-
         summary_sheet.append(["Показатель", "Количество"])
 
         for status in STATUSES:

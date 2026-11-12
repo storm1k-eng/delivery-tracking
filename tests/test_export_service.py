@@ -178,3 +178,48 @@ def test_export_uses_only_passed_selection(tmp_path):
     assert sheet["A2"].value == "2"
 
     workbook.close()
+
+def test_export_overdue_matches(tmp_path):
+    output = tmp_path / "overdue_rules.xlsx"
+
+    applications = [
+        {
+            "id": "1",
+            "recipient_name": "Иван",
+            "address": "Москва",
+            "deadline": "2026-11-11",
+            "status": "назначена",
+            "courier_id": "1",
+        },
+        {
+            "id": "2",
+            "recipient_name": "Пётр",
+            "address": "Казань",
+            "deadline": "2026-11-12",
+            "status": "назначена",
+            "courier_id": "2",
+        },
+        {
+            "id": "3",
+            "recipient_name": "Анна",
+            "address": "Тула",
+            "deadline": "2026-11-10",
+            "status": "отменена",
+            "courier_id": "",
+        },
+    ]
+
+    ExportService.export_to_xlsx(
+        applications,
+        output,
+        "2026-11-12",
+    )
+
+    workbook = load_workbook(output)
+    sheet = workbook["Данные"]
+
+    assert sheet["G2"].value == "Да"
+    assert sheet["G3"].value == "Нет"
+    assert sheet["G4"].value == "Нет"
+
+    workbook.close()
