@@ -42,4 +42,4 @@ def filter_applications(applications, status=None, courier_id=None,
             parse_date(_value(item, "deadline")),
             str(_value(item, "id")),
         ),
-    )
+    )   

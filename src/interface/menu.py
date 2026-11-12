@@ -11,7 +11,7 @@ class ConsoleMenu:
 
 
     def __init__(self, delivery_service, courier_service, settings, logger):
-        selfy.deliver = delivery_service
+        self.delivery = delivery_service
         self.couriers = courier_service
         self.settings = settings
         self.logger = logger
@@ -28,7 +28,7 @@ class ConsoleMenu:
     def _run_action(self, operation, callback):
         try:
             result = callback()
-            self(.logger.info"%s | успешно", operation)
+            self.logger.info("%s | успешно", operation)
             if result is not None:
                 print(result)
         except (ValueError, TypeError, OSError, FileExistsError) as error:
