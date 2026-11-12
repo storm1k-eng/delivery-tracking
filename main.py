@@ -3,7 +3,7 @@ from pathlib import Path
 
 from src.services.delivery_service import DeliveryService
 from src.services.courier_service import CourierService
-from src.interface.menu ConsoleMenu import
+from src.interface.menu import ConsoleMenu
 from src.utils.config_loader import load_settings
 from src.utils.logger import get_logger
 
