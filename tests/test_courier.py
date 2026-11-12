@@ -27,7 +27,7 @@ def test_register_first_courier(tmp_path):
         tmp_path / "applications.csv"
     )
 
-    courier = service.register_courier("1", "Иван Иванов")
+    courier = service.register_courier(Courier("1", "Иван Иванов"))
 
     assert courier.id == "1"
     assert len(service.get_all()) == 1
@@ -39,7 +39,7 @@ def test_duplicate_courier_rejected(tmp_path):
         tmp_path / "applications.csv"
     )
 
-    service.register_courier("1", "Иван Иванов")
+    service.register_courier(Courier("1", "Иван Иванов"))
 
     with pytest.raises(ValueError):
         service.register_courier("1", "Пётр Петров")
@@ -53,7 +53,7 @@ def test_busy_courier_is_unavailable(tmp_path):
         tmp_path / "applications.csv"
     )
 
-    service.register_courier("1", "Иван Иванов")
+    service.register_courier(Courier("1", "Иван Иванов"))
 
     from src.storage.csv_storage import CSVStorage
 
@@ -86,7 +86,7 @@ def test_completed_courier_is_available_again(tmp_path):
         tmp_path / "applications.csv"
     )
 
-    service.register_courier("1", "Иван Иванов")
+    service.register_courier(Courier("1", "Иван Иванов"))
 
     from src.storage.csv_storage import CSVStorage
 
