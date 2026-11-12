@@ -1,1 +1,6 @@
-﻿{}
+﻿{
+    "applications_path": "data/applications.csv",
+    "couriers_path": "data/couriers.csv",
+    "report_path": "reports/delivery_report.xlsx",
+    "log_path": "logs/actions.log"
+  }
