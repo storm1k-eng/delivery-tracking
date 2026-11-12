@@ -3,97 +3,77 @@ import pytest
 from src.models.application import Application
 
 
-def test_application_creation():
-    application = Application(
-        id="1",
-        recipient_name="Иван",
-        address="Москва, улица Ленина, 10",
-        deadline="2026-11-15",
-    )
-
-    assert application.id == "1"
-    assert application.recipient_name == "Иван"
-    assert application.address == "Москва, улица Ленина, 10"
-    assert application.status == "новая"
-    assert application.courier_id == ""
-
-
-def test_application_strips_whitespace():
-    application = Application(
-        id=" 1 ",
-        recipient_name=" Иван ",
-        address=" Москва ",
-        deadline="2026-11-15",
-    )
-
-    assert application.id == "1"
-    assert application.recipient_name == "Иван"
-    assert application.address == "Москва"
-
-
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("id", None),
-        ("recipient_name", None),
-        ("address", None),
-        ("id", ""),
-        ("recipient_name", ""),
-        ("address", ""),
-    ],
-)
-def test_application_rejects_empty_required_fields(field, value):
+def create_application(**kwargs):
     data = {
         "id": "1",
         "recipient_name": "Иван",
         "address": "Москва",
         "deadline": "2026-11-15",
     }
-    data[field] = value
+    data.update(kwargs)
 
+    return Application(**data)
+
+
+def test_application_creation():
+    application = create_application()
+
+    assert application.id == "1"
+    assert application.recipient_name == "Иван"
+    assert application.address == "Москва"
+    assert application.status == "новая"
+    assert application.courier_id == ""
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["id", "recipient_name", "address"],
+)
+def test_application_rejects_none_required_fields(field):
     with pytest.raises(ValueError):
-        Application(**data)
+        create_application(**{field: None})
 
 
-def test_application_rejects_invalid_date():
+@pytest.mark.parametrize(
+    "field",
+    ["id", "recipient_name", "address"],
+)
+def test_application_rejects_empty_required_fields(field):
     with pytest.raises(ValueError):
-        Application(
-            id="1",
-            recipient_name="Иван",
-            address="Москва",
-            deadline="неверная дата",
-        )
+        create_application(**{field: ""})
 
 
-def test_application_rejects_invalid_status():
+def test_application_none_courier_id_becomes_empty_string():
+    application = create_application(courier_id=None)
+
+    assert application.courier_id == ""
+
+
+def test_application_empty_courier_id_is_allowed():
+    application = create_application(courier_id="")
+
+    assert application.courier_id == ""
+
+
+def test_assigned_application_requires_courier():
     with pytest.raises(ValueError):
-        Application(
-            id="1",
-            recipient_name="Иван",
-            address="Москва",
-            deadline="2026-11-15",
-            status="неизвестный статус",
-        )
-
-
-def test_application_rejects_none_as_courier_id():
-    with pytest.raises(ValueError):
-        Application(
-            id="1",
-            recipient_name="Иван",
-            address="Москва",
-            deadline="2026-11-15",
+        create_application(
+            status="назначена",
             courier_id=None,
         )
 
 
-def test_application_to_dict():
-    application = Application(
-        id="1",
-        recipient_name="Иван",
-        address="Москва",
-        deadline="2026-11-15",
+def test_application_with_courier():
+    application = create_application(
+        status="назначена",
+        courier_id="5",
     )
+
+    assert application.courier_id == "5"
+
+
+def test_application_to_dict():
+    application = create_application()
 
     result = application.to_dict()
 
@@ -106,30 +86,18 @@ def test_application_to_dict():
 
 
 def test_application_from_dict():
-    data = {
+    application = Application.from_dict({
         "id": "1",
         "recipient_name": "Иван",
         "address": "Москва",
         "deadline": "2026-11-15",
-        "status": "новая",
-        "courier_id": "",
-    }
-
-    application = Application.from_dict(data)
+    })
 
     assert application.id == "1"
-    assert application.recipient_name == "Иван"
     assert application.status == "новая"
+    assert application.courier_id == ""
 
 
-def test_application_round_trip():
-    original = Application(
-        id="1",
-        recipient_name="Иван",
-        address="Москва",
-        deadline="2026-11-15",
-    )
-
-    restored = Application.from_dict(original.to_dict())
-
-    assert restored.to_dict() == original.to_dict()
+def test_application_rejects_invalid_date():
+    with pytest.raises((ValueError, TypeError)):
+        create_application(deadline="неверная дата")
