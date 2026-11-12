@@ -101,3 +101,7 @@ def test_application_from_dict():
 def test_application_rejects_invalid_date():
     with pytest.raises((ValueError, TypeError)):
         create_application(deadline="неверная дата")
+
+def test_application_rejects_invalid_status():
+    with pytest.raises(ValueError):
+        create_application(status="в пути")

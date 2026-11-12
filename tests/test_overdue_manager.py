@@ -47,3 +47,22 @@ def test_get_overdue_applications():
     )
 
     assert [item["id"] for item in result] == ["2", "1"]
+
+def test_cancelled_application_is_not_overdue():
+    application = {
+        "id": "1",
+        "deadline": "2026-11-09",
+        "status": "отменена",
+    }
+
+    assert is_overdue(application, "2026-11-10") is False
+
+
+def test_assigned_application_is_overdue():
+    application = {
+        "id": "1",
+        "deadline": "2026-11-11",
+        "status": "назначена",
+    }
+
+    assert is_overdue(application, "2026-11-12") is True

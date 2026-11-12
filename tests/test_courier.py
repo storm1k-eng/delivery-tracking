@@ -42,7 +42,7 @@ def test_duplicate_courier_rejected(tmp_path):
     service.register_courier(Courier("1", "Иван Иванов"))
 
     with pytest.raises(ValueError):
-        service.register_courier("1", "Пётр Петров")
+        service.register_courier(Courier("1", "Пётр Петров"))
 
     assert len(service.get_all()) == 1
 

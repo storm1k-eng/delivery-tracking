@@ -37,3 +37,10 @@ def test_final_status_cannot_be_changed():
 
     with pytest.raises(ValueError):
         change_status(application, "новая")
+
+def test_assigned_application_can_be_completed():
+    assert can_change_status("назначена", "доставлена") is True
+
+
+def test_assigned_application_can_be_cancelled():
+    assert can_change_status("назначена", "отменена") is True

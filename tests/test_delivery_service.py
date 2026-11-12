@@ -86,6 +86,7 @@ def test_registration_rejects_wrong_initial_state(tmp_path):
         "Адрес",
         "2026-11-12",
         status="назначена",
+        courier_id="C1",
     )
 
     with pytest.raises(ValueError):
@@ -235,3 +236,39 @@ def test_overdue_after_restart(tmp_path):
     overdue = restarted.get_overdue("2026-11-11")
 
     assert [app.id for app in overdue] == ["A1"]
+
+def test_unknown_courier_cannot_be_assigned(tmp_path):
+    service, path, _ = make_service(tmp_path)
+
+    service.register_application(
+        Application("A1", "Иван", "Адрес", "2026-11-12")
+    )
+
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError):
+        service.assign_courier("A1", "C99")
+
+    assert path.read_bytes() == before
+
+
+def test_cancelled_application_is_not_overdue(tmp_path):
+    service, _, _ = make_service(tmp_path)
+
+    service.register_application(
+        Application("A1", "Иван", "Адрес", "2026-11-09")
+    )
+
+    service.cancel_delivery("A1")
+
+    assert service.get_overdue("2026-11-12") == []
+
+
+def test_deadline_equal_to_control_date_is_not_overdue(tmp_path):
+    service, _, _ = make_service(tmp_path)
+
+    service.register_application(
+        Application("A1", "Иван", "Адрес", "2026-11-12")
+    )
+
+    assert service.get_overdue("2026-11-12") == []
