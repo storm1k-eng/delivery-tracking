@@ -2,9 +2,9 @@ from src.models.application import Application
 from src.models.courier import Courier
 from src.services.search_service import SearchService
 from src.core.filter_manager import filter_applications
+from src.core.overdue_manager import is_overdue
 from src.services.import_service import ImportService
 from src.services.export_service import ExportService
-from src.core.overdue_manager import is_overdue
 
 
 class ConsoleMenu:
@@ -93,19 +93,22 @@ class ConsoleMenu:
             print(f"{courier.id} | {courier.name} | {state}")
 
 
-        def show_filtered(self):
+    def _build_selection(self):
         status = self._ask("Статус (Enter — любой): ")
         courier_id = self._ask("Номер курьера (Enter — любой): ")
-        control_date = self._ask("Контрольная дата для отметки просрочки (ГГГГ-ММ-ДД): ")
-
+        control_date = self._ask("Контрольная дата (ГГГГ-ММ-ДД): ")
         known_ids = [courier.id for courier in self.couriers.get_all()]
         selected = filter_applications(
             self.delivery.get_all(), status, courier_id, known_ids
         )
+        return selected, control_date
+
+
+    def show_filtered(self):
+        selected, control_date = self._build_selection()
         if not selected:
             print("Заявки по заданным фильтрам не найдены.")
             return selected
-
         for item in selected:
             overdue_mark = " [ПРОСРОЧЕНА]" if is_overdue(item, control_date) else ""
             print(
@@ -128,8 +131,7 @@ class ConsoleMenu:
 
 
     def export_applications(self):
-        selected = self.show_filtered()
-        control_date = self._ask("Контрольная дата (ГГГГ-ММ-ДД): ")
+        selected, control_date = self._build_selection()
         output = self.settings["report_path"]
         overwrite = False
         from pathlib import Path
