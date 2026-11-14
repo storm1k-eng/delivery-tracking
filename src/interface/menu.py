@@ -61,7 +61,7 @@ class ConsoleMenu:
 
 
     def search_application(self):
-        query = self._ask("Номер заявки или часть имени: ")
+        query = self._ask("Номер заявки или имя получателя: ")
         found = self.search.search(query)
         if not found:
             print("Совпадений не найдено.")
@@ -108,7 +108,7 @@ class ConsoleMenu:
         selected, control_date = self._build_selection()
         if not selected:
             print("Заявки по заданным фильтрам не найдены.")
-            return selected
+            return
         for item in selected:
             overdue_mark = " [ПРОСРОЧЕНА]" if is_overdue(item, control_date) else ""
             print(
@@ -116,7 +116,6 @@ class ConsoleMenu:
                 f"{item.deadline.isoformat()} | {item.status} | "
                 f"{item.courier_id or 'без курьера'}{overdue_mark}"
             )
-        return selected
 
 
     def import_applications(self):
