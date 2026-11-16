@@ -1,0 +1,13 @@
+services:
+  delivery-app:
+    build: .
+    image: up04-team03-delivery:latest
+    container_name: delivery_app_container
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./reports:/app/reports
+      - ./config:/app/config
+    restart: on-failure
